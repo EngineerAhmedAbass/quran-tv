@@ -50,7 +50,9 @@ public class PlaybackService extends MediaSessionService {
         int st = player.getPlaybackState();
         if (player.getMediaItemCount() == 0 || st == Player.STATE_IDLE || st == Player.STATE_ENDED) return;
         String server = prefs.getString("server", null);
-        if (server != null) saveProgress(prefs, server, player.getCurrentPosition());
+        if (server != null) {
+            saveProgress(prefs, server, player.getCurrentMediaItemIndex(), player.getCurrentPosition());
+        }
     }
 
     // ───────── التكملة من نفس المكان (في نفس اليوم ومن 8 لـ 1 بس) ─────────
@@ -61,16 +63,33 @@ public class PlaybackService extends MediaSessionService {
                 + c.get(java.util.Calendar.DAY_OF_MONTH);
     }
 
-    static void saveProgress(android.content.SharedPreferences p, String server, long pos) {
-        p.edit().putLong("pos", Math.max(0, pos)).putInt("pos_day", today())
-                .putString("pos_server", server).apply();
+    /** index = رقم السورة في القايمة (يوم الجمعة: 0 الكهف، 1 البقرة). */
+    static void saveProgress(android.content.SharedPreferences p, String server, int index, long pos) {
+        p.edit().putLong("pos", Math.max(0, pos)).putInt("pos_idx", Math.max(0, index))
+                .putInt("pos_day", today()).putString("pos_server", server).apply();
     }
 
-    /** منين نبدأ: من المكان اللي وقفنا عنده النهارده لو إحنا في الفترة، وإلا من الأول. */
-    static long resumePosition(android.content.Context c, android.content.SharedPreferences p, String server) {
-        if (!AutoStart.inWindow(c)) return 0;
-        if (p.getInt("pos_day", 0) != today() || !server.equals(p.getString("pos_server", ""))) return 0;
-        return Math.max(0, p.getLong("pos", 0));
+    /**
+     * منين نبدأ: {رقم السورة في القايمة، المكان جوّاها}.
+     * من المكان اللي وقفنا عنده النهارده لو إحنا في الفترة، وإلا من الأول.
+     */
+    static long[] resumePoint(android.content.Context c, android.content.SharedPreferences p,
+                              Reciters.Reciter r) {
+        long[] start = {0, 0};
+        if (!AutoStart.inWindow(c)) return start;
+        if (p.getInt("pos_day", 0) != today() || !r.server.equals(p.getString("pos_server", ""))) {
+            return start;
+        }
+        int idx = p.getInt("pos_idx", 0);
+        if (idx < 0 || idx >= playlist(r).size()) return start;
+        start[0] = idx;
+        start[1] = Math.max(0, p.getLong("pos", 0));
+        return start;
+    }
+
+    static boolean isFriday() {
+        return java.util.Calendar.getInstance().get(java.util.Calendar.DAY_OF_WEEK)
+                == java.util.Calendar.FRIDAY;
     }
 
     /** السورة خلصت النهارده؟ (يبقى مفيش فتح تلقائي تاني لحد بكرة) */
@@ -115,7 +134,7 @@ public class PlaybackService extends MediaSessionService {
             public void onPlaybackStateChanged(int state) {
                 if (state == Player.STATE_ENDED) {
                     // خلاص النهارده: المرة الجاية تبدأ من الأول، ومفيش فتح تلقائي لحد بكرة
-                    prefs.edit().putInt("done_day", today()).putLong("pos", 0).apply();
+                    prefs.edit().putInt("done_day", today()).putLong("pos", 0).putInt("pos_idx", 0).apply();
                     // نسيب الشاشة تلحق تقفل الأول، وبعدين نقفل الخدمة
                     main.postDelayed(() -> {
                         if (player.getPlaybackState() != Player.STATE_ENDED) return;
@@ -160,23 +179,40 @@ public class PlaybackService extends MediaSessionService {
                 .build();
     }
 
-    /** عنصر سورة البقرة لقارئ معيّن (الرابط في mediaId عشان يوصل سليم للخدمة). */
-    static MediaItem baqarah(Reciters.Reciter r) {
+    static final String KAHF = "سورة الكهف", BAQARAH = "سورة البقرة";
+
+    /** عنصر سورة لقارئ معيّن (الرابط في mediaId عشان يوصل سليم للخدمة). */
+    static MediaItem surah(Reciters.Reciter r, int number, String title) {
+        String url = r.surahUrl(number);
         return new MediaItem.Builder()
-                .setMediaId(r.baqarahUrl())
-                .setUri(r.baqarahUrl())
+                .setMediaId(url)
+                .setUri(url)
                 .setMediaMetadata(new androidx.media3.common.MediaMetadata.Builder()
-                        .setTitle("سورة البقرة")
+                        .setTitle(title)
                         .setArtist(r.label())
                         .build())
                 .build();
+    }
+
+    /** يوم الجمعة: الكهف وبعدها البقرة. باقي الأيام: البقرة بس. */
+    static List<MediaItem> playlist(Reciters.Reciter r) {
+        List<MediaItem> l = new ArrayList<>();
+        if (isFriday() && r.kahf) l.add(surah(r, 18, KAHF));
+        l.add(surah(r, 2, BAQARAH));
+        return l;
+    }
+
+    /** أول سورة هتشتغل النهارده بالقارئ ده. */
+    static String firstTitle(Reciters.Reciter r) {
+        return isFriday() && r.kahf ? KAHF : BAQARAH;
     }
 
     /** القارئ المحفوظ من آخر مرة (أو الافتراضي). */
     static Reciters.Reciter savedReciter(android.content.SharedPreferences prefs) {
         String server = prefs.getString("server", null);
         if (server == null) return Reciters.builtin().get(0);
-        return new Reciters.Reciter(prefs.getString("name", ""), prefs.getString("moshaf", ""), server);
+        return new Reciters.Reciter(prefs.getString("name", ""), prefs.getString("moshaf", ""), server,
+                prefs.getBoolean("kahf", true));
     }
 
     @Override
@@ -184,12 +220,9 @@ public class PlaybackService extends MediaSessionService {
         int r = super.onStartCommand(intent, flags, startId);
         if (intent != null && ACTION_AUTOPLAY.equals(intent.getAction()) && !player.getPlayWhenReady()) {
             Reciters.Reciter rec = savedReciter(prefs);
-            long start = resumePosition(this, prefs, rec.server);
-            if (player.getMediaItemCount() == 0) {
-                player.setMediaItem(baqarah(rec), start);
-            } else {
-                player.seekTo(start);
-            }
+            long[] start = resumePoint(this, prefs, rec);
+            // دايمًا نبني القايمة من جديد عشان تبقى مظبوطة على النهارده (جمعة ولا لأ)
+            player.setMediaItems(playlist(rec), (int) start[0], start[1]);
             player.setRepeatMode(Player.REPEAT_MODE_OFF);
             player.prepare();
             player.play();

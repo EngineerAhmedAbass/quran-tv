@@ -38,7 +38,7 @@ import java.util.List;
 import java.util.Locale;
 
 /**
- * أول ما يفتح بيشغّل سورة البقرة لوحده.
+ * أول ما يفتح بيشغّل سورة البقرة لوحده (ويوم الجمعة سورة الكهف الأول وبعدها البقرة).
  * تحت فيه أزرار: الإعدادات، ترجيع، تشغيل/إيقاف، تقديم، القرّاء (بتتنقل بينها بـ ◀ ▶ وتدوس OK).
  */
 public class MainActivity extends Activity {
@@ -56,7 +56,7 @@ public class MainActivity extends Activity {
     private List<Reciters.Reciter> reciters = Reciters.builtin();
     private int current;
 
-    private TextView reciterView, statusView, posView, durView, banner;
+    private TextView titleView, reciterView, statusView, posView, durView, banner;
     private ProgressBar bar;
     private ImageView playIcon;
     private View playBtn;
@@ -93,6 +93,7 @@ public class MainActivity extends Activity {
             }
         }
         showReciter();
+        titleView.setText(PlaybackService.firstTitle(reciters.get(current)));
 
         new Thread(() -> {
             final List<Reciters.Reciter> list = Reciters.load(getApplicationContext());
@@ -142,14 +143,14 @@ public class MainActivity extends Activity {
                     }
                 }
             });
-            // من 8 لـ 1: يكمّل من المكان اللي وقف عنده النهارده. غير كده: من أول السورة.
+            // من 8 لـ 1: يكمّل من المكان اللي وقف عنده النهارده. غير كده: من الأول.
             if (controller.getMediaItemCount() == 0) {
-                Reciters.Reciter r = reciters.get(current);
-                play(r, PlaybackService.resumePosition(this, prefs, r.server));
+                resume();
             } else if (controller.getPlaybackState() == Player.STATE_ENDED) {
                 restartFromBeginning();
             } else if (!controller.getPlayWhenReady()) {
-                if (PlaybackService.resumePosition(this, prefs, reciters.get(current).server) > 0) {
+                long[] at = PlaybackService.resumePoint(this, prefs, reciters.get(current));
+                if (at[0] > 0 || at[1] > 0) {
                     if (controller.getPlaybackState() == Player.STATE_IDLE) controller.prepare();
                     controller.play();
                 } else {
@@ -173,31 +174,37 @@ public class MainActivity extends Activity {
         super.onStop();
     }
 
-    private void play(Reciters.Reciter r, long positionMs) {
+    /** index = رقم السورة في القايمة (يوم الجمعة: 0 الكهف، 1 البقرة). */
+    private void play(Reciters.Reciter r, int index, long positionMs) {
         prefs.edit().putString("server", r.server).putString("name", r.name)
-                .putString("moshaf", r.moshaf).apply();
+                .putString("moshaf", r.moshaf).putBoolean("kahf", r.kahf).apply();
         if (controller == null) return;
-        controller.setMediaItem(PlaybackService.baqarah(r), Math.max(0, positionMs));
+        List<androidx.media3.common.MediaItem> items = PlaybackService.playlist(r);
+        index = Math.max(0, Math.min(index, items.size() - 1));
+        controller.setMediaItems(items, index, Math.max(0, positionMs));
         controller.setRepeatMode(Player.REPEAT_MODE_OFF);
         controller.prepare();
         controller.play();
     }
 
+    /** يكمّل من المكان المحفوظ (أو من الأول). */
+    private void resume() {
+        Reciters.Reciter r = reciters.get(current);
+        long[] at = PlaybackService.resumePoint(this, prefs, r);
+        play(r, (int) at[0], at[1]);
+    }
+
+    /** من الأول خالص، والقايمة بتتبني من جديد عشان تبقى مظبوطة على النهارده (جمعة ولا لأ). */
     private void restartFromBeginning() {
-        controller.setRepeatMode(Player.REPEAT_MODE_OFF);
-        controller.seekTo(0);
-        if (controller.getPlaybackState() == Player.STATE_IDLE
-                || controller.getPlaybackState() == Player.STATE_ENDED) {
-            controller.prepare();
-        }
-        controller.play();
+        play(reciters.get(current), 0, 0);
     }
 
     private void savePosition() {
         if (controller == null || controller.getMediaItemCount() == 0) return;
         int st = controller.getPlaybackState();
         if (st == Player.STATE_ENDED || st == Player.STATE_IDLE) return;
-        PlaybackService.saveProgress(prefs, reciters.get(current).server, controller.getCurrentPosition());
+        PlaybackService.saveProgress(prefs, reciters.get(current).server,
+                controller.getCurrentMediaItemIndex(), controller.getCurrentPosition());
     }
 
     // ───────────────────────── الريموت ─────────────────────────
@@ -252,8 +259,7 @@ public class MainActivity extends Activity {
             controller.pause();
         } else {
             if (controller.getMediaItemCount() == 0) {
-                Reciters.Reciter r = reciters.get(current);
-                play(r, PlaybackService.resumePosition(this, prefs, r.server));
+                resume();
                 return;
             }
             if (controller.getPlaybackState() == Player.STATE_ENDED) {
@@ -335,6 +341,10 @@ public class MainActivity extends Activity {
         else if (!playing) s = "متوقف";
         else s = "يُتلى الآن";
         statusView.setText(s);
+        androidx.media3.common.MediaItem item = controller.getCurrentMediaItem();
+        if (item != null && item.mediaMetadata.title != null) {
+            titleView.setText(item.mediaMetadata.title);
+        }
         playIcon.setImageResource(playing ? R.drawable.ic_pause : R.drawable.ic_play);
 
         // طول ما السورة شغّالة: الشاشة تفضل صاحية (مفيش شاشة توقف ولا قفل للتليفزيون)
@@ -405,10 +415,10 @@ public class MainActivity extends Activity {
         basmala.setAlpha(0.85f);
         root.addView(basmala);
 
-        TextView title = text(68, GOLD, true);
-        title.setText("سورة البقرة");
-        title.setShadowLayer(dp(18), 0, 0, 0x66D4AF37);
-        root.addView(title);
+        titleView = text(68, GOLD, true);
+        titleView.setText(PlaybackService.BAQARAH);
+        titleView.setShadowLayer(dp(18), 0, 0, 0x66D4AF37);
+        root.addView(titleView);
 
         // اسم القارئ + الحالة في كبسولة
         LinearLayout chip = new LinearLayout(this);
@@ -758,8 +768,12 @@ public class MainActivity extends Activity {
 
     private void chooseReciter(int index) {
         if (index != current) {
+            // لو كنا في البقرة (آخر سورة في القايمة) نفضل في البقرة بالقارئ الجديد، غير كده من الأول
+            boolean onLast = controller != null && controller.getMediaItemCount() > 1
+                    && controller.getCurrentMediaItemIndex() == controller.getMediaItemCount() - 1;
             current = index;
-            play(reciters.get(current), 0);
+            Reciters.Reciter r = reciters.get(current);
+            play(r, onLast ? PlaybackService.playlist(r).size() - 1 : 0, 0);
         } else if (controller != null && !controller.getPlayWhenReady()) {
             togglePlay();
         }
