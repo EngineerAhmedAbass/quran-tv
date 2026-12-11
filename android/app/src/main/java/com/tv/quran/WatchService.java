@@ -47,7 +47,7 @@ public class WatchService extends Service {
             n = new Notification.Builder(this, CHANNEL)
                     .setSmallIcon(R.drawable.ic_launcher_fg)
                     .setContentTitle(getString(R.string.app_name))
-                    .setContentText("هيشتغل لوحده لما التليفزيون يفتح من 8 الصبح لـ 1 الضهر")
+                    .setContentText("هيشتغل لوحده لما التليفزيون يفتح من 8 الصبح لـ 1 الضهر (والجمعة الكهف الأول)")
                     .build();
         } else {
             //noinspection deprecation

@@ -21,7 +21,7 @@ import java.util.Locale;
 import java.util.Map;
 
 /**
- * القرّاء اللي ممكن تشغّل بيهم سورة البقرة.
+ * القرّاء اللي ممكن تشغّل بيهم سورة البقرة (ويوم الجمعة الكهف قبلها).
  * بنجيب الروابط من mp3quran.net، ولو مفيش نت بنستعمل آخر نسخة محفوظة أو لستة ثابتة.
  * load() بتتنادي من خيط في الخلفية بس.
  */
@@ -31,15 +31,18 @@ final class Reciters {
 
     static final class Reciter {
         final String name, moshaf, server;
+        /** عنده سورة الكهف؟ (عشان يوم الجمعة) */
+        final boolean kahf;
 
-        Reciter(String name, String moshaf, String server) {
+        Reciter(String name, String moshaf, String server, boolean kahf) {
             this.name = name;
             this.moshaf = moshaf;
             this.server = server;
+            this.kahf = kahf;
         }
 
-        String baqarahUrl() {
-            return server + "002.mp3";
+        String surahUrl(int surah) {
+            return server + String.format(Locale.ROOT, "%03d.mp3", surah);
         }
 
         String label() {
@@ -47,12 +50,28 @@ final class Reciters {
         }
     }
 
-    /** بالترتيب ده بيظهروا لما تقلّب بالريموت، وأولهم هو الافتراضي. */
+    /**
+     * المشهورين بيظهروا الأول بالترتيب ده، وأولهم هو الافتراضي.
+     * بعدهم بييجي باقي القرّاء اللي على الموقع (اللي عندهم البقرة برواية حفص).
+     */
     private static final String[] FAMOUS = {
+            // المدرسة المصرية
             "عبدالباسط عبدالصمد", "محمد صديق المنشاوي", "محمود خليل الحصري", "مصطفى إسماعيل",
-            "محمد محمود الطبلاوي", "مشاري العفاسي", "ماهر المعيقلي", "سعد الغامدي",
-            "عبدالرحمن السديس", "سعود الشريم", "ياسر الدوسري", "أحمد بن علي العجمي",
-            "ناصر القطامي", "إسلام صبحي", "فارس عباد", "إدريس أبكر", "محمد أيوب"
+            "محمد محمود الطبلاوي", "محمود علي البنا", "أحمد نعينع", "محمد رفعت",
+            "محمود الشحات أنور", "محمد جبريل", "محمد الليثي", "عبدالفتاح الشعشاعي",
+            "كامل يوسف البهتيمي", "أبو العينين شعيشع", "راغب مصطفى غلوش", "شعبان الصياد",
+            "محمد عبدالحكيم العبدالله", "منصور السالمي", "إسلام صبحي", "حسن صالح",
+            // الحرمين والخليج
+            "مشاري العفاسي", "ماهر المعيقلي", "سعد الغامدي", "عبدالرحمن السديس", "سعود الشريم",
+            "ياسر الدوسري", "أحمد بن علي العجمي", "ناصر القطامي", "فارس عباد", "إدريس أبكر",
+            "محمد أيوب", "علي جابر", "عبدالله بصفر", "عبدالله الجهني", "عبدالله خياط",
+            "عبدالله المطرود", "صلاح بو خاطر", "خالد الجليل", "بندر بليلة", "عبدالمحسن القاسم",
+            "علي الحذيفي", "صلاح البدير", "أبو بكر الشاطري", "هاني الرفاعي", "محمد اللحيدان",
+            "عبدالله الموسى", "عبدالعزيز الأحمد", "خليفة الطنيجي", "توفيق الصايغ", "نبيل الرفاعي",
+            "سهل ياسين", "إبراهيم الأخضر", "محمد المحيسني", "خالد القحطاني", "صالح الهبدان",
+            "عادل الكلباني", "عبدالرشيد صوفي", "وديع اليمني", "ماجد الزامل",
+            "محمود الرفاعي", "ناصر العصفور", "يحيى حوا", "ياسر القرشي", "عبدالودود حنيف",
+            "رعد محمد الكردي", "هزاع البلوشي", "أحمد الحواشي", "أحمد طالب حميد"
     };
 
     private static final String[][] BUILTIN = {
@@ -71,7 +90,7 @@ final class Reciters {
 
     static List<Reciter> builtin() {
         List<Reciter> l = new ArrayList<>();
-        for (String[] b : BUILTIN) l.add(new Reciter(b[0], "مرتل", b[1]));
+        for (String[] b : BUILTIN) l.add(new Reciter(b[0], "مرتل", b[1], true));
         return l;
     }
 
@@ -107,11 +126,12 @@ final class Reciters {
             for (int j = 0; j < ms.length(); j++) {
                 JSONObject m = ms.getJSONObject(j);
                 String server = m.optString("server");
-                if (!server.startsWith("http") || !hasBaqarah(m.optString("surah_list"))) continue;
+                String surahs = m.optString("surah_list");
+                if (!server.startsWith("http") || !hasSurah(surahs, 2)) continue;
                 if (!server.endsWith("/")) server += "/";
                 String mn = m.optString("name").trim();
                 if (!mn.contains("حفص")) continue; // الرواية المعتادة في مصر
-                list.add(new Reciter(name, shortMoshaf(mn), server));
+                list.add(new Reciter(name, shortMoshaf(mn), server, hasSurah(surahs, 18)));
             }
             if (list.isEmpty()) continue;
             // المرتل الأول وبعدين المجود
@@ -129,6 +149,10 @@ final class Reciters {
                     for (Reciter r : e.getValue()) if (!contains(out, r)) out.add(r);
                 }
             }
+        }
+        // وبعدهم كل الباقيين بترتيب الموقع
+        for (List<Reciter> l : byName.values()) {
+            for (Reciter r : l) if (!contains(out, r)) out.add(r);
         }
         return out;
     }
@@ -151,8 +175,9 @@ final class Reciters {
         return n.replace("حفص عن عاصم", "").replace("-", "").trim();
     }
 
-    private static boolean hasBaqarah(String list) {
-        for (String p : list.split(",")) if (p.trim().equals("2")) return true;
+    private static boolean hasSurah(String list, int surah) {
+        String want = String.valueOf(surah);
+        for (String p : list.split(",")) if (p.trim().equals(want)) return true;
         return false;
     }
 
